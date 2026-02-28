@@ -1,0 +1,2 @@
+# Secret config (contains Tailscale auth key)
+.env

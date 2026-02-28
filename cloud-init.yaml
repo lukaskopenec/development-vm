@@ -1,0 +1,101 @@
+#cloud-config
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - build-essential
+  - git
+  - curl
+  - wget
+  - unzip
+  - jq
+  - htop
+  - tmux
+  - python3
+  - python3-pip
+  - python3-venv
+  - ca-certificates
+  - gnupg
+  - apt-transport-https
+  - software-properties-common
+
+# ============================================================================
+# Install Node.js 22 LTS, Docker, Tailscale, and Claude Code
+# ============================================================================
+
+runcmd:
+  # --- Node.js 22 LTS via NodeSource ---
+  - curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  - apt-get install -y nodejs
+  - corepack enable
+
+  # --- Docker (official repo) ---
+  - install -m 0755 -d /etc/apt/keyrings
+  - curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  - chmod a+r /etc/apt/keyrings/docker.asc
+  - echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
+  - apt-get update
+  - apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  - usermod -aG docker dev
+
+  # --- Tailscale ---
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - tailscale up --authkey=__TAILSCALE_AUTH_KEY__ --hostname=__VM_HOSTNAME__ --ssh
+  # --ssh enables Tailscale SSH (optional: lets you skip SSH key management entirely)
+
+  # --- Claude Code (global npm install) ---
+  - npm install -g @anthropic-ai/claude-code
+
+  # --- tmux: sensible default config for the dev user ---
+  - |
+    cat > /home/dev/.tmux.conf << 'TMUX_CONF'
+    # Better prefix
+    set -g prefix C-a
+    unbind C-b
+    bind C-a send-prefix
+
+    # Mouse support (for scrolling, pane selection)
+    set -g mouse on
+
+    # Start windows/panes at 1, not 0
+    set -g base-index 1
+    setw -g pane-base-index 1
+
+    # Larger scrollback
+    set -g history-limit 50000
+
+    # Faster escape (better for vim/editors)
+    set -sg escape-time 10
+
+    # Easy split panes
+    bind | split-window -h -c "#{pane_current_path}"
+    bind - split-window -v -c "#{pane_current_path}"
+
+    # Status bar
+    set -g status-style 'bg=colour235 fg=colour136'
+    set -g status-left '#[fg=colour46]#S '
+    set -g status-right '#[fg=colour136]%H:%M'
+    TMUX_CONF
+  - chown dev:dev /home/dev/.tmux.conf
+
+  # --- Git: sensible defaults for the dev user ---
+  - su - dev -c "git config --global init.defaultBranch main"
+  - su - dev -c "git config --global core.editor nano"
+  - su - dev -c "git config --global pull.rebase true"
+
+  # --- Create a workspace directory ---
+  - mkdir -p /home/dev/projects
+  - chown dev:dev /home/dev/projects
+
+  # --- Signal that provisioning is complete ---
+  - touch /home/dev/.cloud-init-complete
+  - chown dev:dev /home/dev/.cloud-init-complete
+  - echo "✅ Cloud-init provisioning complete!" >> /var/log/cloud-init-output.log
+
+# Reboot after initial setup to ensure Docker group membership takes effect
+power_state:
+  mode: reboot
+  message: "Rebooting after initial provisioning"
+  timeout: 30
+  condition: true
