@@ -8,7 +8,8 @@ A Bicep template for a zero-public-IP Azure dev VM, connected entirely via Tails
 - **64 GB Premium SSD** for fast npm/pip installs and builds
 - **Node.js 22 LTS**, **Python 3**, **Docker**, **Git**, **tmux**
 - **Claude Code** pre-installed globally
-- **Tailscale** for private networking — no public IP, zero attack surface
+- **Tailscale SSH** for private networking — no public IP, zero attack surface
+- **SSH agent forwarding** — your Git credentials never touch the VM
 - **NAT Gateway** for outbound internet access
 - **Auto-shutdown at 22:00 CET** (safety net)
 - **Azure Serial Console** as emergency backdoor (works without network)
@@ -30,19 +31,100 @@ A Bicep template for a zero-public-IP Azure dev VM, connected entirely via Tails
 
 ## One-time Tailscale setup
 
-1. **Create account**: Go to [tailscale.com](https://tailscale.com) and sign up (free tier is plenty)
-2. **Install locally**: Download and install Tailscale on your dev machine, then run `tailscale up`
-3. **Generate auth key**:
-   - Go to [admin.tailscale.com/settings/keys](https://login.tailscale.com/admin/settings/keys)
-   - Click **Generate auth key**
-   - Enable **Reusable** (so the VM can reconnect after reboots)
-   - Optionally add a tag like `tag:dev-vm`
-   - Set expiry to 90 days (you'll need to rotate it after that)
-   - Copy the key — it starts with `tskey-auth-`
-4. **Enable MagicDNS** (should be on by default):
-   - Go to [admin.tailscale.com/dns](https://login.tailscale.com/admin/dns)
-   - Ensure MagicDNS is enabled
-   - This lets you `ssh dev@dev-vm` instead of using IP addresses
+### 1. Create account and install
+
+Go to [tailscale.com](https://tailscale.com) and sign up (free tier is plenty). Download and install Tailscale on your dev machine, then run `tailscale up`.
+
+### 2. Generate auth key
+
+- Go to [admin.tailscale.com/settings/keys](https://login.tailscale.com/admin/settings/keys)
+- Click **Generate auth key**
+- Enable **Reusable** (so the VM can reconnect after reboots)
+- Optionally add a tag like `tag:dev-vm`
+- Set expiry to 90 days (you'll need to rotate it after that)
+- Copy the key — it starts with `tskey-auth-`
+
+### 3. Enable MagicDNS
+
+- Go to [admin.tailscale.com/dns](https://login.tailscale.com/admin/dns)
+- Ensure MagicDNS is enabled
+- This lets you `ssh dev@dev-vm` instead of using IP addresses
+
+### 4. Configure Tailscale ACL for SSH
+
+Go to [login.tailscale.com/admin/acls](https://login.tailscale.com/admin/acls) and ensure your policy includes an `ssh` section that allows access. Replace the default `ssh` section with:
+
+```jsonc
+"ssh": [
+    {
+        "action": "accept",
+        "src":    ["autogroup:member"],
+        "dst":    ["tag:dev-vm"],
+        "users":  ["autogroup:nonroot", "root"]
+    }
+]
+```
+
+This scopes SSH access to devices tagged `tag:dev-vm` only. The tag is assigned automatically when the VM authenticates with an auth key that has the tag applied (see step 2). Using `accept` instead of `check` avoids browser re-authentication prompts that would break VS Code Remote-SSH.
+
+## One-time local SSH setup
+
+SSH agent forwarding lets the VM use your local SSH keys for Git operations (GitHub, Azure DevOps, etc.) without ever copying credentials to the VM. Your private key never leaves your local machine.
+
+### Windows
+
+In an **admin PowerShell**, enable the system-wide SSH agent:
+
+```powershell
+Set-Service ssh-agent -StartupType Automatic
+Start-Service ssh-agent
+ssh-add $env:USERPROFILE\.ssh\id_ed25519
+```
+
+Verify from **any new terminal** (PowerShell, VS Code terminal):
+
+```powershell
+ssh-add -l
+# Should show your key
+```
+
+> **Note:** Git Bash ships its own SSH client that doesn't use the Windows agent. Use PowerShell or VS Code's terminal instead.
+
+### macOS / Linux
+
+The agent usually runs automatically. If not:
+
+```bash
+eval "$(ssh-agent -s)"
+ssh-add ~/.ssh/id_ed25519
+```
+
+To persist across reboots, add to `~/.ssh/config`:
+
+```
+AddKeysToAgent yes
+```
+
+On macOS, also add:
+
+```
+UseKeychain yes
+```
+
+### SSH config (all platforms)
+
+Add this to your SSH config file:
+- **Windows:** `%USERPROFILE%\.ssh\config`
+- **macOS/Linux:** `~/.ssh/config`
+
+```
+Host dev-vm
+    HostName dev-vm
+    User dev
+    ForwardAgent yes
+```
+
+Note: no `IdentityFile` is needed — Tailscale SSH handles authentication via your Tailscale identity. `ForwardAgent yes` forwards your local SSH keys to the VM for Git operations.
 
 ## Quick start
 
@@ -70,9 +152,46 @@ python3 --version     # Python 3.12+
 tmux -V               # tmux 3.4+
 tailscale status      # Should show connected
 
-# 6. First-time Claude Code setup (on the VM)
+# 6. Verify agent forwarding (on the VM)
+ssh-add -l            # Should show your local key
+ssh -T git@github.com # Should greet you by name
+
+# 7. First-time Claude Code setup (on the VM)
 claude                # Follow the login prompt
 ```
+
+## Git authentication via agent forwarding
+
+Your local SSH key is forwarded to the VM through the Tailscale SSH tunnel. This means you can clone and push to any Git host where your key is registered — without storing any credentials on the VM.
+
+### GitHub
+
+Add your public key at [github.com/settings/keys](https://github.com/settings/keys), then on the VM:
+
+```bash
+cd ~/projects
+git clone git@github.com:your-org/your-repo.git
+```
+
+### Azure DevOps (on-prem or hosted)
+
+Add your public key in Azure DevOps → User settings → **SSH Public Keys**, then use the SSH clone URL:
+
+```bash
+cd ~/projects
+git clone ssh://devops.yourcompany.com:22/Collection/Project/_git/RepoName
+```
+
+### Verify it works
+
+On the VM, run:
+
+```bash
+ssh-add -l              # Shows your forwarded key
+ssh -T git@github.com   # "Hi <user>! You've successfully authenticated..."
+```
+
+If `ssh-add -l` says "Could not open a connection to your authentication agent," your local SSH agent isn't running — see the local SSH setup section above.
 
 ## Daily workflow
 
@@ -92,18 +211,12 @@ claude                # Follow the login prompt
 ## VS Code setup (first time)
 
 1. Install the **Remote - SSH** extension in VS Code
-2. Add the VM to your SSH config (`~/.ssh/config`):
-   ```
-   Host dev-vm
-     HostName dev-vm
-     User dev
-     IdentityFile ~/.ssh/id_ed25519
-   ```
+2. Ensure your `~/.ssh/config` has the `dev-vm` entry (see above)
 3. Connect via Remote-SSH (or just run `./vm.sh code`)
 4. Install the **Claude Code** extension on the remote
 5. Open extension settings → enable **"Allow Dangerously Skip Permissions"**
 
-VS Code automatically forwards any ports your dev server listens on.
+VS Code automatically forwards any ports your dev server listens on (Storybook, Vite, Next.js, etc.). Check the **Ports panel** in VS Code to see active forwards.
 
 ## tmux for Claude Code agent teams
 
@@ -142,9 +255,15 @@ claude --dangerously-skip-permissions "write tests for the API endpoints"
 | Can't SSH after deploy | Wait 5 min for cloud-init, check Tailscale admin for the machine |
 | VM not in Tailscale | Check auth key validity, run `./vm.sh logs` to see cloud-init output |
 | Tailscale connected but SSH hangs | Ensure `tailscale up` is running on your local machine |
+| `ssh-add -l` fails on VM | Local SSH agent not running — see local SSH setup section |
+| `ssh-add -l` works locally but not on VM | Disconnect and reconnect with `ssh -A dev@dev-vm` or check `ForwardAgent yes` in SSH config |
+| Agent works in PowerShell but not Git Bash | Git Bash uses its own SSH client — use PowerShell or VS Code terminal |
+| SSH access denied by Tailscale policy | Update ACL at login.tailscale.com/admin/acls — see Tailscale ACL section |
 | Need emergency access | `./vm.sh serial` — Azure Serial Console works without any network |
 | Auth key expired | Generate a new key, update `.env`, run `./vm.sh deploy` |
 | Port forwarding not working | Check the Ports panel in VS Code (Ctrl+Shift+P → "Ports: Focus") |
+| SSH daemon crashed / can't reconnect | Use `./vm.sh serial`, then `sudo systemctl restart ssh` |
+| Out of memory (OOM) | Consider resizing to B4ms, or reduce concurrent processes |
 
 ## Rotating the Tailscale auth key
 
@@ -170,6 +289,7 @@ Auth keys expire (default 90 days). When yours expires:
 - **No public IP** on the VM — zero internet-facing attack surface
 - **All inbound traffic denied** at the NSG level
 - **Tailscale** provides encrypted WireGuard tunnel for all access
-- **SSH key auth only** — no passwords
+- **Tailscale SSH** handles authentication — no SSH keys stored on the VM
+- **SSH agent forwarding** for Git — credentials never leave your local machine
 - **NAT Gateway** for outbound internet (apt, npm, Docker pulls)
 - **Azure Serial Console** as out-of-band emergency access
