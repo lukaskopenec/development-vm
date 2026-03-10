@@ -1,0 +1,51 @@
+# CLAUDE.md
+
+Project-specific instructions for Claude Code.
+
+## Project Overview
+
+<!-- Brief description: what this project does, its purpose, key technologies -->
+
+## Architecture
+
+<!-- High-level structure: main directories, key modules, data flow -->
+
+## Development
+
+### Setup
+
+```bash
+# Commands to get started
+```
+
+### Common Tasks
+
+```bash
+# Run tests
+# Start dev server
+# Build for production
+```
+
+### Code Style
+
+<!-- Language-specific conventions, formatting rules, naming patterns -->
+
+## Key Files
+
+<!-- Important entry points, config files, or files Claude should know about -->
+
+| File | Purpose |
+|------|---------|
+| `src/index.ts` | Main entry point |
+
+## Testing
+
+<!-- How to run tests, testing patterns used, coverage requirements -->
+
+## Deployment
+
+<!-- How the project is deployed, CI/CD notes -->
+
+## Gotchas
+
+<!-- Non-obvious behaviors, common mistakes, things that break easily -->

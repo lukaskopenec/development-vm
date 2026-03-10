@@ -7,7 +7,7 @@
 #   ./vm.sh start        — Start the VM
 #   ./vm.sh stop         — Deallocate the VM ($0 compute cost)
 #   ./vm.sh ssh          — SSH into the VM via Tailscale
-#   ./vm.sh code         — Open VS Code via Remote-SSH over Tailscale
+#   ./vm.sh code [path]  — Open VS Code via Remote-SSH over Tailscale
 #   ./vm.sh status       — Show VM power state
 #   ./vm.sh resize B4ms  — Resize (must be deallocated first)
 #   ./vm.sh destroy      — Delete everything (asks for confirmation)
@@ -125,9 +125,17 @@ case "${1:-help}" in
     ;;
 
   code)
-    info "Opening VS Code via Remote-SSH to ${VM}..."
+    # Optional path argument: ./vm.sh code projects/repo-name
+    # Paths are relative to /home/$ADMIN_USER/ (the home directory)
+    REMOTE_PATH="${2:-projects}"
+    # Strip leading slash or ~/ if provided
+    REMOTE_PATH="${REMOTE_PATH#/}"
+    REMOTE_PATH="${REMOTE_PATH#~/}"
+    FULL_PATH="/home/${ADMIN_USER}/${REMOTE_PATH}"
+
+    info "Opening VS Code via Remote-SSH to ${VM}:${FULL_PATH}..."
     # VS Code resolves Tailscale MagicDNS hostnames via SSH
-    code --remote "ssh-remote+${ADMIN_USER}@${VM}" /home/${ADMIN_USER}/projects
+    code --remote "ssh-remote+${ADMIN_USER}@${VM}" "${FULL_PATH}"
     ;;
 
   status)
@@ -195,7 +203,7 @@ case "${1:-help}" in
     echo "  start        Start the VM"
     echo "  stop         Deallocate the VM (\$0 compute)"
     echo "  ssh          SSH into the VM via Tailscale"
-    echo "  code         Open VS Code Remote-SSH via Tailscale"
+    echo "  code [path]  Open VS Code Remote-SSH (e.g., code projects/repo)"
     echo "  status       Show VM power state + Tailscale status"
     echo "  resize SIZE  Resize VM (e.g., resize B4ms)"
     echo "  serial       Azure Serial Console (emergency access)"
